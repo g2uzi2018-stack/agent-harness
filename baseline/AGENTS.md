@@ -22,7 +22,7 @@
 ## 3 专项任务按需加载 Skill
 
 - 新建／整理工程目录、日志、配置、依赖、文档或改通用界面 → `project-scaffold-and-docs`
-- ROS 2 包／节点／接口／launch／URDF、执行器运动控制、机器人控制台 → `ros2-robotics`
+- ROS 2 包／节点／接口／launch／URDF、执行器运动控制与规划、机器人控制台、清理机器人过度防御 → `ros2-robotics`
 - Zynq（7000／MPSoC／RFSoC）PS／PL、RTL 仿真、启动镜像与介质烧写 → `zynq-fpga-soc`
 - ARM Linux 工业触控平板（C++／Qt）、RS-485／Modbus 点表与部署 → `arm-qt-industrial`
 - 嵌入式板卡或受测硬件按需求逐条自动取证验收与出报告 → `board-auto-acceptance`

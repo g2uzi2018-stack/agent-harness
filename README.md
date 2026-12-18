@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | **全局常驻基线** | [baseline/AGENTS.md](baseline/AGENTS.md) | 每次会话常驻（~5.9 KB） | 破坏性清理与停进程禁令、数据目录与外设释放、禁改系统环境、凭据保护、硬件与行为约束授权、非核心故障隔离、根因追查、禁伪造通过、交付必填项 |
 | **工程目录与文档 Skill** | [skills/project-scaffold-and-docs/SKILL.md](skills/project-scaffold-and-docs/SKILL.md) | 建仓、调目录／日志／依赖、维护文档或改通用界面时 | `src/tools/build/log/config/data/state/runs/third_party` 边界、文档同步矩阵、源码注释、长期测试保留、上位机截图视觉自检与遥操作展示隔离 |
-| **ROS 2 与机器人控制 Skill** | [skills/ros2-robotics/SKILL.md](skills/ros2-robotics/SKILL.md) | ROS 2 节点／接口／launch／URDF、执行器控制、机器人控制台时 | 节点与回调线程分工、`docs/ros_interfaces.md` 核对同步、实机分步禁设备 mock、五档调速（默认 `2/5`）、承重防坠落、异常五级处置、URDF 装配验证 |
+| **ROS 2 与机器人控制 Skill** | [skills/ros2-robotics/SKILL.md](skills/ros2-robotics/SKILL.md) | ROS 2 节点／接口／launch／URDF、执行器控制与运动规划、机器人控制台、清理机器人工程过度防御时 | 节点与回调线程分工、`docs/ros_interfaces.md` 核对同步、实机分步禁设备 mock、五档调速（默认 `2/5`）、承重防坠落、异常五级处置、URDF 装配验证、离线运动基准、工业可用与反过度设计（一条命令启动、闭锁可解除、单源门限、禁运行期文件校验） |
 | **Zynq FPGA ／ SoC Skill** | [skills/zynq-fpga-soc/SKILL.md](skills/zynq-fpga-soc/SKILL.md) | Zynq-7000／MPSoC／RFSoC 开发、仿真、打包与上板调试时 | 介质身份核验与完整读回、eFuse／关键参数禁猜、七步闭环、2018–2023 版本断点、RTL 仿真与时序、FSBL／DTB、JTAG／ILA／DMA 缓存一致性、坏输入检查器 |
 | **ARM Qt 工业平板 Skill** | [skills/arm-qt-industrial/SKILL.md](skills/arm-qt-industrial/SKILL.md) | ARM Linux 触控平板 C++／Qt、RS-485／Modbus 与部署时 | 锁板端基础环境、先通单只读点、Qt GUI 与通信线程隔离、RS-485／Modbus RTU & TCP 点表换算、三层读数状态、禁重放旧写操作、ADB 测试接口与真板验收 |
 | **板卡全自动验收 Skill** | [skills/board-auto-acceptance/SKILL.md](skills/board-auto-acceptance/SKILL.md) | 对裸机／RTOS／Linux 板卡或硬件按需求逐条取证验收时 | 需求转单句判据、最少充分证据、过滤过度测试（做／跳过／停止）、记录原值与复原读回闭环、五列逐条验收报告 |
