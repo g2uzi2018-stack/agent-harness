@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """仓库规范静态校验：检查 YAML 头、Markdown 相对链接与标题锚点、技能目录自包含及字节预算。"""
+import re
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import unquote
-import re
 
 try:
     import yaml  # type: ignore
@@ -16,7 +18,7 @@ REF_MAX_BYTES = 20_000
 FENCE_OPEN_RE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})')
 REF_DEF_RE = re.compile(r'^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(.+?)[ \t]*$')
 HEADING_RE = re.compile(r'^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$')
-INLINE_CODE_RE = re.compile(r'(`+)([^`]*?)\1')
+INLINE_CODE_RE = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)')
 HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
 
 
@@ -47,14 +49,14 @@ def parse_frontmatter(skill_md: Path) -> dict[str, str]:
     lines = skill_md.read_text(encoding='utf-8').splitlines()
     if not lines or lines[0].strip() != '---':
         raise RuntimeError(f'{skill_md}: missing YAML frontmatter opening ---')
-    end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    end_idx = next((i for i in range(1, len(lines)) if lines[i].rstrip() == '---'), None)
     if end_idx is None:
         raise RuntimeError(f'{skill_md}: missing YAML frontmatter closing ---')
     block = '\n'.join(lines[1:end_idx])
     if yaml is not None:
         try:
             loaded = yaml.safe_load(block)
-        except Exception as exc:
+        except yaml.YAMLError as exc:
             raise RuntimeError(f'{skill_md}: invalid YAML frontmatter: {exc}') from exc
         if not isinstance(loaded, dict):
             raise RuntimeError(f'{skill_md}: YAML frontmatter must be a mapping')
@@ -75,25 +77,38 @@ def parse_frontmatter(skill_md: Path) -> dict[str, str]:
         if ':' not in raw:
             raise RuntimeError(f'{skill_md}: unsupported YAML line without PyYAML: {raw}')
         k, v = raw.split(':', 1)
+        key = k.strip()
         val = v.strip()
-        if val.startswith(('[', '{')) or val in ('>', '|', '>-', '|-', ''):
-            raise RuntimeError(f'{skill_md}: complex YAML value for {k.strip()!r} requires PyYAML')
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        data[k.strip()] = val.strip()
+        if val.startswith(("'", '"')):
+            # 引号内的 # 属于原文，结束引号外才允许跟注释。
+            quoted = re.fullmatch(r"""('(?:''|[^'])*'|"(?:\\.|[^"\\])*")(?:\s+#.*)?""", val)
+            if not quoted:
+                raise RuntimeError(f'{skill_md}: invalid quoted YAML value for {key!r}')
+            val = quoted[1][1:-1]
+            if quoted[1].startswith("'"):
+                val = val.replace("''", "'")
+        else:
+            val = re.split(r'(?:^|\s)#', val, maxsplit=1)[0].strip()
+            if not val:
+                raise RuntimeError(f'{skill_md}: missing single-line YAML value for {key!r}')
+            if val.startswith(('[', '{', '>', '|')) or re.search(r':(\s|$)', val):
+                raise RuntimeError(f'{skill_md}: complex YAML value for {key!r} requires PyYAML')
+            if key in ('name', 'description') and re.fullmatch(
+                r'~|null|true|false|yes|no|on|off|[+-]?(?:\d+\.?\d*|\.\d+)', val, re.I
+            ):
+                raise RuntimeError(f'{skill_md}: frontmatter field {key!r} must be a non-empty string')
+        data[key] = val.strip()
     for key in ('name', 'description'):
         if not data.get(key):
             raise RuntimeError(f'{skill_md}: frontmatter field {key!r} must be a non-empty string')
     return data
 
 
-# 将 Markdown 标题转为与 GitHub 兼容的锚点 slug（含重名递增后缀）
-def heading_slugs(md_path: Path) -> set[str]:
-    slugs: set[str] = set()
-    counts: dict[str, int] = {}
-    text = HTML_COMMENT_RE.sub('', md_path.read_text(encoding='utf-8'))
+# 标题和链接共用围栏、注释过滤逻辑，保留源文件行号。
+def markdown_lines(text: str) -> Iterator[tuple[int, str]]:
+    text = HTML_COMMENT_RE.sub(lambda m: '\n' * m.group(0).count('\n'), text)
     fence_char, fence_len = '', 0
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), start=1):
         m_fence = FENCE_OPEN_RE.match(line)
         if m_fence:
             tok = m_fence.group(1)
@@ -103,19 +118,29 @@ def heading_slugs(md_path: Path) -> set[str]:
             if tok[0] == fence_char and len(tok) >= fence_len and not line.strip()[len(tok):].strip():
                 fence_char, fence_len = '', 0
                 continue
-        if fence_char:
-            continue
+        if not fence_char:
+            yield lineno, line
+
+
+# 标题中的标识符保留下划线，重名后缀也不能占用已有标题。
+def heading_slugs(md_path: Path) -> set[str]:
+    slugs: set[str] = set()
+    counts: dict[str, int] = {}
+    for _, line in markdown_lines(md_path.read_text(encoding='utf-8')):
         m_head = HEADING_RE.match(line)
         if m_head:
-            clean = INLINE_CODE_RE.sub(r'\2', m_head.group(1))
+            clean = re.sub(r'(?<![\w`])(_{1,2})(\S(?:.*?\S)?)\1(?![\w`])', r'\2', m_head.group(1))
+            clean = INLINE_CODE_RE.sub(r'\2', clean)
             clean = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', clean)
-            clean = re.sub(r'[*_~]', '', clean).strip().lower()
-            clean = re.sub(r'[^\w\u4e00-\u9fff\- ]+', '', clean)
-            base = re.sub(r'\s+', '-', clean)
+            base = re.sub(r'[^\w\- ]+', '', clean.strip().lower()).replace(' ', '-')
             if base:
                 n = counts.get(base, 0)
-                counts[base] = n + 1
-                slugs.add(base if n == 0 else f'{base}-{n}')
+                slug = base
+                while slug in slugs:
+                    n += 1
+                    slug = f'{base}-{n}'
+                counts[base] = n
+                slugs.add(slug)
     return slugs
 
 
@@ -145,28 +170,11 @@ def strip_link_destination(raw_spec: str) -> str:
 
 # 提取非代码围栏、非行内代码、非 HTML 注释中的所有内联链接与引用式链接
 def extract_markdown_links(text: str) -> list[tuple[int, str]]:
-    cleaned_lines: list[tuple[int, str]] = []
-    no_comments = re.sub(r'<!--.*?-->', lambda m: '\n' * m.group(0).count('\n'), text, flags=re.DOTALL)
-    fence_char, fence_len = '', 0
-    for lineno, line in enumerate(no_comments.splitlines(), start=1):
-        m_fence = FENCE_OPEN_RE.match(line)
-        if m_fence:
-            tok = m_fence.group(1)
-            if not fence_char:
-                fence_char, fence_len = tok[0], len(tok)
-                continue
-            if tok[0] == fence_char and len(tok) >= fence_len and not line.strip()[len(tok):].strip():
-                fence_char, fence_len = '', 0
-                continue
-        if fence_char:
-            continue
-        cleaned_lines.append((lineno, INLINE_CODE_RE.sub('', line)))
-
-    ref_defs = {
-        m.group(1).strip().lower(): strip_link_destination(m.group(2))
-        for _, ln in cleaned_lines
-        if (m := REF_DEF_RE.match(ln))
-    }
+    cleaned_lines = [(n, INLINE_CODE_RE.sub('', line)) for n, line in markdown_lines(text)]
+    ref_defs: dict[str, str] = {}
+    for _, line in cleaned_lines:
+        if m := REF_DEF_RE.match(line):
+            ref_defs.setdefault(m.group(1).strip().lower(), strip_link_destination(m.group(2)))
 
     found: list[tuple[int, str]] = []
     for lineno, line in cleaned_lines:
@@ -203,6 +211,9 @@ def extract_markdown_links(text: str) -> list[tuple[int, str]]:
                     found.append((lineno, ref_defs.get(ref_key, f'__UNRESOLVED_REF__:{ref_key}')))
                     i = rb2 + 1
                     continue
+            # 简写引用 [名称] 仅在存在同名定义时才是链接。
+            if label.strip().lower() in ref_defs:
+                found.append((lineno, ref_defs[label.strip().lower()]))
             i = rb + 1
     return found
 
@@ -262,9 +273,10 @@ def validate_repo(root: Path) -> list[str]:
             if dest.startswith('__UNRESOLVED_REF__:'):
                 errors.append(f"{md.relative_to(root)}:{lineno}: unresolved reference link [{dest.split(':', 1)[1]}]")
                 continue
-            if dest.startswith(('http://', 'https://', 'mailto:')):
+            if dest.lower().startswith(('http://', 'https://', 'mailto:')):
                 continue
             path_part, sep, frag = dest.partition('#')
+            path_part = path_part.partition('?')[0]
             target_path = md_resolved if not path_part else (md.parent / unquote(path_part)).resolve()
             if not target_path.exists():
                 errors.append(f'{md.relative_to(root)}:{lineno}: broken relative link -> {dest}')
@@ -272,8 +284,9 @@ def validate_repo(root: Path) -> list[str]:
             if enclosing_skill is not None and not target_path.is_relative_to(enclosing_skill):
                 errors.append(f'{md.relative_to(root)}:{lineno}: link escapes skill directory -> {dest}')
             if sep and frag and target_path.is_file() and target_path.suffix.lower() == '.md':
-                slugs = slug_cache.setdefault(target_path, heading_slugs(target_path))
-                if unquote(frag).strip().lower() not in slugs:
+                if target_path not in slug_cache:
+                    slug_cache[target_path] = heading_slugs(target_path)
+                if unquote(frag).strip().lower() not in slug_cache[target_path]:
                     errors.append(f'{md.relative_to(root)}:{lineno}: missing heading anchor #{frag} in {dest}')
 
     return errors
@@ -291,3 +304,24 @@ def print_budget_report(root: Path) -> None:
         refs = sorted((skill_dir / 'references').glob('*.md')) if (skill_dir / 'references').is_dir() else []
         print(f'  skills/{skill_dir.name}/SKILL.md: {s_md.stat().st_size:,} B '
               f'(+ {len(refs)} refs totaling {sum(r.stat().st_size for r in refs):,} B)')
+
+
+# 直接执行和安装前校验共用同一份结果与退出状态。
+def report_validation(root: Path) -> bool:
+    try:
+        errors = validate_repo(root)
+        print_budget_report(root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'Repository validation FAILED: {exc}', file=sys.stderr)
+        return False
+    if errors:
+        print('Repository validation FAILED:', file=sys.stderr)
+        for err in errors:
+            print(f'  - {err}', file=sys.stderr)
+        return False
+    print('Repository validation: PASS (YAML frontmatter, Markdown links/anchors, self-containment, and byte budgets OK)')
+    return True
+
+
+if __name__ == '__main__':
+    sys.exit(0 if report_validation(Path(__file__).resolve().parents[1]) else 1)
